@@ -170,6 +170,13 @@ ipcMain.handle("desktop:pick-game-directory", async () => {
 });
 
 ipcMain.handle("desktop:backend-url", () => backendUrl);
+ipcMain.handle("desktop:dark-appearance", (_, dark: boolean) => {
+  if (process.platform === "win32") {
+    mainWindow?.setTitleBarOverlay({ color: dark ? "#00000000" : "#ffffff", symbolColor: dark ? "#f6f6f6" : "#20242b" });
+  } else {
+    mainWindow?.setBackgroundColor(dark ? "#080806" : "#f2f4f7");
+  }
+});
 ipcMain.handle("desktop:platform", () => process.platform);
 ipcMain.handle("desktop:window-state", () => ({ maximized: Boolean(mainWindow?.isMaximized()) }));
 ipcMain.handle("desktop:window-minimize", () => mainWindow?.minimize());

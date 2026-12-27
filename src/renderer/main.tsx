@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clipboard,
-  Cpu,
   Download,
   Eraser,
   ExternalLink,
@@ -13,6 +12,10 @@ import {
   Image,
   KeyRound,
   LayoutDashboard,
+  Monitor,
+  Moon,
+  Settings,
+  Sun,
   PlaySquare,
   RotateCcw,
   Save,
@@ -198,7 +201,85 @@ function CaptionGlyph({ iconUrl }: { iconUrl: string }) {
   return <span className="window-glyph" style={{ "--caption-icon": `url("${iconUrl}")` } as CaptionGlyphStyle} aria-hidden="true" />;
 }
 
-function TitleBar({ appVersion, updateDisabled, onCheckForUpdates }: { appVersion: string; updateDisabled: boolean; onCheckForUpdates: () => void }) {
+const themes = [
+  { id: "system", label: "System", icon: Monitor },
+  { id: "light", label: "Light", icon: Sun },
+  { id: "dark", label: "Dark", icon: Moon }
+] as const;
+type Theme = typeof themes[number]["id"];
+const themeKey = "patchopsiii-theme";
+const darkMode = window.matchMedia("(prefers-color-scheme: dark)");
+
+function readTheme(): Theme {
+  try {
+    const saved = localStorage.getItem(themeKey);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Storage can be unavailable in a restricted session.
+  }
+  return "system";
+}
+
+function applyTheme(theme: Theme) {
+  const dark = theme === "system" ? darkMode.matches : theme === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  void window.patchOpsDesktop?.setDarkAppearance(dark);
+}
+
+let currentTheme = readTheme();
+applyTheme(currentTheme);
+darkMode.addEventListener("change", () => {
+  if (currentTheme === "system") applyTheme(currentTheme);
+});
+
+function AppSettings({ children }: { children?: React.ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [theme, setTheme] = useState(currentTheme);
+
+  function selectTheme(next: Theme) {
+    currentTheme = next;
+    setTheme(next);
+    applyTheme(next);
+    try {
+      localStorage.setItem(themeKey, next);
+    } catch {
+      // Keep the selection for this session.
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className="settings-trigger" aria-label="Settings" title="Settings"
+        aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+        <Settings size={16} />
+      </button>
+      <dialog ref={dialog} className="settings-dialog" aria-labelledby="settings-title"
+        onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+        <div>
+          <header>
+            <h2 id="settings-title"><Settings size={19} aria-hidden="true" />Settings</h2>
+            <button type="button" aria-label="Close settings" onClick={() => dialog.current?.close()}><X size={18} /></button>
+          </header>
+          <fieldset>
+            <legend>Appearance</legend>
+            <div className="theme-options">
+              {themes.map(({ id, label, icon: Icon }) => (
+                <label key={id}>
+                  <input type="radio" name="appearance" value={id} checked={theme === id} onChange={() => selectTheme(id)} />
+                  <Icon size={18} aria-hidden="true" />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {children}
+        </div>
+      </dialog>
+    </>
+  );
+}
+
+function TitleBar({ appVersion, updateDisabled, onCheckForUpdates, children }: { children?: React.ReactNode; appVersion: string; updateDisabled: boolean; onCheckForUpdates: () => void }) {
   const [platform, setPlatform] = useState(initialDesktopPlatform);
   const [maximized, setMaximized] = useState(false);
   const isMac = platform === "darwin";
@@ -249,6 +330,7 @@ function TitleBar({ appVersion, updateDisabled, onCheckForUpdates }: { appVersio
         </div>
       </div>
       <div className="titlebar-drag" />
+      <AppSettings>{children}</AppSettings>
       {showWindowControls && (
         <div className="window-controls" aria-label="Window controls">
           <button type="button" className="window-control" aria-label="Minimize window" onClick={minimizeWindow}>
@@ -413,6 +495,8 @@ function App() {
   const [enhancedValidation, setEnhancedValidation] = useState<EnhancedValidationState>({ label: "Not run", ok: null, checkedAt: null });
   const [dxvkSettings, setDxvkSettings] = useState<DxvkSettings>(dxvkPresets.Recommended);
 
+  const [updateStatus, setUpdateStatus] = useState<{ message: string; failed?: boolean; version?: string } | null>(null);
+
   async function refresh() {
     const next = await apiRequest<PatchOpsState>("/api/status");
     setState(normalizeState(next));
@@ -420,14 +504,23 @@ function App() {
   }
 
   async function checkForUpdates() {
-    await runAction("update-check", () =>
-      apiRequest<ApiResult<{ update: unknown }>>("/api/update-check", {
-        method: "POST"
-      })
-    );
+    setUpdateStatus(null);
+    await runAction("update-check", async () => {
+      const result = await apiRequest<ApiResult<{ update: { available: boolean; latestVersion: string } }>>(
+        "/api/update-check", { method: "POST" }
+      );
+      if (result.ok) {
+        const { available, latestVersion } = result.update;
+        setUpdateStatus(available
+          ? { message: `Update available: ${latestVersion}`, version: latestVersion }
+          : { message: `No new ${state?.releaseChannel ?? "stable"} updates.` });
+      }
+      return result;
+    });
   }
 
   async function setReleaseChannel(channel: PatchOpsState["releaseChannel"]) {
+    setUpdateStatus(null);
     await runAction("release-channel", () =>
       apiRequest<ApiResult>("/api/release-channel", {
         method: "POST",
@@ -569,6 +662,12 @@ function App() {
         await refresh();
       }
     } catch (err) {
+      if (id === "update-check" || id === "release-channel") {
+        setUpdateStatus({
+          failed: true,
+          message: id === "update-check" ? "Couldn’t check for updates. See the activity log." : "Couldn’t save the release channel. Try again."
+        });
+      }
       setError(err instanceof Error ? err.message : "Unknown error");
     } finally {
       setBusy(null);
@@ -1077,7 +1176,7 @@ function App() {
     .slice()
     .reverse()
     .find((entry) => entry.category === "Error");
-  const releaseChannelLabel = state?.releaseChannel === "beta" ? "Beta" : "Stable";
+  const updatesDisabled = !backendReady || busy !== null;
   const activeExeProfile = state?.exeSwap.profile ?? "";
   const activeExeTrusted = Boolean(state?.exeSwap.trustedExecutable);
   const compatibleDisabled = !state?.gameDetected || activeExeProfile === "compatible" || busy === "exe-compatible";
@@ -1105,7 +1204,46 @@ function App() {
 
   return (
     <main className="app-shell">
-      <TitleBar appVersion={appVersion} updateDisabled={!backendReady || busy === "update-check"} onCheckForUpdates={checkForUpdates} />
+      <TitleBar appVersion={appVersion} updateDisabled={updatesDisabled} onCheckForUpdates={checkForUpdates}>
+        {state && (
+          <>
+            <fieldset disabled={updatesDisabled}>
+              <legend>Updates</legend>
+              <div className="settings-row">
+                <span>Release channel</span>
+                <div className="theme-options channel-options" role="group" aria-label="Release channel">
+                  {(["stable", "beta"] as const).map((channel) => (
+                    <label key={channel}>
+                      <input type="radio" name="channel" value={channel} checked={state.releaseChannel === channel}
+                        onChange={() => void setReleaseChannel(channel)} />
+                      {channel === "stable" ? "Stable" : "Beta"}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="settings-row update-actions">
+                <a href="https://github.com/boggedbrush/PatchOpsIII/releases" target="_blank" rel="noreferrer">
+                  Release notes <ExternalLink size={14} />
+                </a>
+                <button type="button" className="small-button" onClick={checkForUpdates}>
+                  <RefreshCw size={15} /> {busy === "update-check" ? "Checking…" : "Check for Updates"}
+                </button>
+              </div>
+              <div role="status" className={cx("update-result", updateStatus?.failed && "failed")}>
+                {busy === "release-channel" ? "Saving channel…" : updateStatus?.message}
+                {updateStatus?.version && (
+                  <a href={`https://github.com/boggedbrush/PatchOpsIII/releases/tag/${encodeURIComponent(updateStatus.version)}`}
+                    target="_blank" rel="noreferrer">View release <ExternalLink size={14} /></a>
+                )}
+              </div>
+            </fieldset>
+            <footer>
+              <strong>PatchOpsIII {appVersion}</strong>
+              <span>{state.platform} · Steam ID: {state.steamUserId || "Not found"}</span>
+            </footer>
+          </>
+        )}
+      </TitleBar>
 
       <div className="directory-row">
         <label>
@@ -1771,40 +1909,6 @@ function App() {
             {activeView === "tools" && state && (
               <Panel title="Tools" className="tools-panel">
                 <div className="tools-grid">
-                  <ToolCard title="System" icon={Cpu}>
-                    <div className="tool-metric-list">
-                      <ToolMetric label="Platform" value={state.platform || "Unknown"} ok={Boolean(state.platform)} />
-                      <ToolMetric label="Steam ID" value={state.steamUserId || "Not found"} ok={Boolean(state.steamUserId)} />
-                      <ToolMetric label="PatchOps" value={appVersion} ok />
-                    </div>
-                  </ToolCard>
-
-                  <ToolCard title="Updates" icon={RefreshCw}>
-                    <div className="release-channel-control" role="group" aria-label="Release channel">
-                      <div className="segmented-control">
-                        {(["stable", "beta"] as const).map((channel) => (
-                          <button
-                            key={channel}
-                            type="button"
-                            className={cx(state.releaseChannel === channel && "active")}
-                            disabled={busy === "release-channel"}
-                            onClick={() => void setReleaseChannel(channel)}
-                          >
-                            {channel === "stable" ? "Stable" : "Beta"}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="tool-metric-list updates-metrics">
-                      <ToolMetric label="Current" value={releaseChannelLabel} ok />
-                      <ToolMetric label="Last checked" value="On demand" />
-                    </div>
-                    <button type="button" className="small-button action-button" disabled={!backendReady || busy === "update-check"} onClick={checkForUpdates}>
-                      <RefreshCw size={15} />
-                      Check for Updates
-                    </button>
-                  </ToolCard>
-
                   <ToolCard title="Mod Cache" icon={Download}>
                     <div className="tool-metric-list">
                       <ToolMetric label="Status" value={state.maintenance.modFilesDir ? "Configured" : "Missing"} ok={Boolean(state.maintenance.modFilesDir)} />
