@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require("electron") as typeof import("ele
 contextBridge.exposeInMainWorld("patchOpsDesktop", {
   pickGameDirectory: () => ipcRenderer.invoke("desktop:pick-game-directory"),
   getBackendUrl: () => ipcRenderer.invoke("desktop:backend-url"),
+  setDarkAppearance: (dark: boolean) => ipcRenderer.invoke("desktop:dark-appearance", dark),
   getPlatform: () => ipcRenderer.invoke("desktop:platform"),
   getWindowState: () => ipcRenderer.invoke("desktop:window-state"),
   minimizeWindow: () => ipcRenderer.invoke("desktop:window-minimize"),

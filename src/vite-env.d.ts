@@ -12,6 +12,7 @@ interface ImportMeta {
 interface DesktopBridge {
   pickGameDirectory: () => Promise<string | null>;
   getBackendUrl: () => Promise<string>;
+  setDarkAppearance: (dark: boolean) => Promise<void>;
   getPlatform: () => Promise<string>;
   getWindowState: () => Promise<{ maximized: boolean }>;
   minimizeWindow: () => Promise<void>;
